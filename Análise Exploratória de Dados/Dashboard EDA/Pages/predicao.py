@@ -16,7 +16,6 @@ Pipeline exato do notebook ML_Regressao_BrasilEmFoco.ipynb:
   Modelo campeão     : salvo em 'melhor_regressor_turismo.pkl' (joblib)
 """
 
-import os
 import warnings
 
 import numpy as np
@@ -34,17 +33,28 @@ warnings.filterwarnings("ignore")
 # Constantes — alinhadas com o notebook
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Caminho do modelo salvo pelo notebook (ajuste se necessário)
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "melhor_regressor_turismo.pkl")
-
-# Colunas exatamente como definidas no notebook
-FEATURES_NUM = ["PIB_per_capita", "Populacao", "Densidade"]
-FEATURES_CAT = ["Regiao"]
-FEATURES_ALL = FEATURES_NUM + FEATURES_CAT
-TARGET       = "Leitos_por_Mil_Hab"
+from ml_data import (
+    load_regression_artifact,
+    build_regression_dataset,
+    FEATURES_NUM_REG,
+    FEATURES_CAT_REG,
+    FEATURES_ALL_REG,
+    TARGET_REG,
+)
 
 # Regiões do Brasil (para o dropdown)
+FEATURES_NUM = FEATURES_NUM_REG
+FEATURES_CAT = FEATURES_CAT_REG
+FEATURES_ALL = FEATURES_ALL_REG
+TARGET       = TARGET_REG
+
 REGIOES = ["Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"]
+
+df_bench_global = build_regression_dataset()
+municipios_opcoes = [
+    {"label": f"{row['CITY']} - {row['STATE']}", "value": f"{row['CITY']}::{row['STATE']}"}
+    for _, row in df_bench_global.sort_values(["STATE", "CITY"]).iterrows()
+]
 
 # Limites observados no dataset (para sliders e validação)
 LIMITES = {
@@ -278,13 +288,13 @@ layout = html.Div(
                         className="mb-3",
                     ),
 
-                    # Região
+                    # Município
                     html.Div(style={"marginBottom": "24px"}, children=[
-                        _label("Região", obrigatorio=True),
+                        _label("Município", obrigatorio=True),
                         dcc.Dropdown(
-                            id="inp-regiao",
-                            options=[{"label": r, "value": r} for r in REGIOES],
-                            value="Sudeste",
+                            id="inp-municipio",
+                            options=municipios_opcoes,
+                            value="São Paulo::SP",
                             clearable=False,
                             style={"fontSize": "0.95rem"},
                         ),
@@ -373,12 +383,17 @@ layout = html.Div(
     Output("slider-pib",    "value"),
     Input("inp-pib",        "value"),
     Input("slider-pib",     "value"),
+    Input("inp-municipio",  "value"),
     prevent_initial_call=True,
 )
-def sync_pib(inp_val, slider_val):
-    """Mantém input numérico e slider de PIB sincronizados."""
+def sync_pib(inp_val, slider_val, municipio_val):
+    """Mantém input numérico e slider de PIB sincronizados, e atualiza ao trocar município."""
     from dash import ctx
     trigger = ctx.triggered_id
+    if trigger == "inp-municipio" and municipio_val:
+        city, state = municipio_val.split("::")
+        val = float(df_bench_global[(df_bench_global["CITY"] == city) & (df_bench_global["STATE"] == state)]["PIB_per_capita"].iloc[0])
+        return val, val
     if trigger == "inp-pib":
         return inp_val, inp_val
     return slider_val, slider_val
@@ -389,12 +404,17 @@ def sync_pib(inp_val, slider_val):
     Output("slider-populacao", "value"),
     Input("inp-populacao",     "value"),
     Input("slider-populacao",  "value"),
+    Input("inp-municipio",     "value"),
     prevent_initial_call=True,
 )
-def sync_populacao(inp_val, slider_val):
-    """Mantém input numérico e slider de População sincronizados."""
+def sync_populacao(inp_val, slider_val, municipio_val):
+    """Mantém input numérico e slider de População sincronizados, e atualiza ao trocar município."""
     from dash import ctx
     trigger = ctx.triggered_id
+    if trigger == "inp-municipio" and municipio_val:
+        city, state = municipio_val.split("::")
+        val = float(df_bench_global[(df_bench_global["CITY"] == city) & (df_bench_global["STATE"] == state)]["Populacao"].iloc[0])
+        return val, val
     if trigger == "inp-populacao":
         return inp_val, inp_val
     return slider_val, slider_val
@@ -405,12 +425,17 @@ def sync_populacao(inp_val, slider_val):
     Output("slider-densidade", "value"),
     Input("inp-densidade",     "value"),
     Input("slider-densidade",  "value"),
+    Input("inp-municipio",     "value"),
     prevent_initial_call=True,
 )
-def sync_densidade(inp_val, slider_val):
-    """Mantém input numérico e slider de Densidade sincronizados."""
+def sync_densidade(inp_val, slider_val, municipio_val):
+    """Mantém input numérico e slider de Densidade sincronizados, e atualiza ao trocar município."""
     from dash import ctx
     trigger = ctx.triggered_id
+    if trigger == "inp-municipio" and municipio_val:
+        city, state = municipio_val.split("::")
+        val = float(df_bench_global[(df_bench_global["CITY"] == city) & (df_bench_global["STATE"] == state)]["Densidade"].iloc[0])
+        return val, val
     if trigger == "inp-densidade":
         return inp_val, inp_val
     return slider_val, slider_val
@@ -428,10 +453,10 @@ def sync_densidade(inp_val, slider_val):
     State("inp-pib",                 "value"),
     State("inp-populacao",           "value"),
     State("inp-densidade",           "value"),
-    State("inp-regiao",              "value"),
+    State("inp-municipio",           "value"),
     prevent_initial_call=True,
 )
-def calcular_predicao(n_clicks, pib, populacao, densidade, regiao):
+def calcular_predicao(n_clicks, pib, populacao, densidade, municipio):
     """
     Callback principal — executado ao clicar em 'Calcular Potencial Turístico'.
 
@@ -450,7 +475,7 @@ def calcular_predicao(n_clicks, pib, populacao, densidade, regiao):
     if pib       is None: campos_faltando.append("PIB per Capita")
     if populacao is None: campos_faltando.append("População Total")
     if densidade is None: campos_faltando.append("Densidade Demográfica")
-    if not regiao:         campos_faltando.append("Região")
+    if not municipio:      campos_faltando.append("Município")
 
     if campos_faltando:
         erro = dbc.Alert(
@@ -463,13 +488,15 @@ def calcular_predicao(n_clicks, pib, populacao, densidade, regiao):
         )
         return no_update, no_update, erro
 
+    city, state = municipio.split("::")
+    regiao = df_bench_global[(df_bench_global["CITY"] == city) & (df_bench_global["STATE"] == state)]["Regiao"].iloc[0]
+
     # ── 2. Carregar o artefato .pkl ───────────────────────────────────────────
     # O artefato contém: modelo (pipeline sklearn), nome_modelo, features_num,
     # features_cat, target, seed, métricas de teste, limiar_joia, limiar_saturacao.
     try:
-        import joblib
-        artefato       = joblib.load(MODEL_PATH)
-        modelo         = artefato["modelo"]           # pipeline sklearn completo
+        artefato       = load_regression_artifact()
+        modelo         = artefato["modelo"]
         nome_modelo    = artefato.get("nome_modelo", "Modelo")
         teste_r2       = artefato.get("teste_r2",    0.0)
         teste_mae      = artefato.get("teste_mae",   0.0)
@@ -479,8 +506,8 @@ def calcular_predicao(n_clicks, pib, populacao, densidade, regiao):
         erro = dbc.Alert(
             [
                 html.I(className="fa-solid fa-triangle-exclamation me-2"),
-                f"Arquivo de modelo não encontrado: {MODEL_PATH}. "
-                "Execute o notebook ML_Regressao_BrasilEmFoco.ipynb para gerá-lo.",
+                "Arquivo melhor_regressor_turismo.pkl não encontrado na raiz do projeto. "
+                "Copie o artefato exportado pelo notebook ML_Regressao_BrasilEmFoco.ipynb.",
             ],
             color="danger",
             className="mt-2",
@@ -660,46 +687,42 @@ def calcular_predicao(n_clicks, pib, populacao, densidade, regiao):
             title  = dict(text="<b>Explicabilidade Local (SHAP)</b>", x=0),
         )
 
-    # ── 6c. Gráfico Benchmark — Scatter PIB vs. Leitos ────────────────────────
-    # Gera dados mock representativos (distribuição realista) para mostrar
-    # onde o município simulado se posiciona em relação ao universo de cidades.
-    # Em produção, substitua por df_model real carregado do CSV.
-    np.random.seed(42)
-    N_MOCK      = 300
-    pib_mock    = np.random.lognormal(mean=10.0, sigma=0.75, size=N_MOCK).clip(4_000, 90_000)
-    leitos_mock = np.exp(
-        0.3 * (np.log(pib_mock) - np.log(pib_mock).mean())
-        + np.random.normal(loc=0.5, scale=0.9, size=N_MOCK)
-    ).clip(0.01, 80)
-    regiao_mock = np.random.choice(REGIOES, size=N_MOCK, p=[0.15, 0.28, 0.12, 0.30, 0.15])
+    # ── 6c. Gráfico Benchmark — Scatter PIB vs. Leitos (dados reais) ───────────
+    leitos_joia = max(0.0, y_pred + limiar_joia)
+    leitos_sat  = y_pred + limiar_sat
+
+    df_bench = build_regression_dataset()
 
     fig_bench = go.Figure()
 
-    # Pontos reais por região (cor semitransparente)
     cor_regiao_map = {
-        "Norte":       "#4E79A7",
-        "Nordeste":    "#F28E2B",
-        "Centro-Oeste":"#59A14F",
-        "Sudeste":     "#B07AA1",
-        "Sul":         "#76B7B2",
+        "Norte":        "#4E79A7",
+        "Nordeste":     "#F28E2B",
+        "Centro-Oeste": "#59A14F",
+        "Sudeste":      "#B07AA1",
+        "Sul":          "#76B7B2",
     }
     for reg in REGIOES:
-        mask = regiao_mock == reg
+        sub = df_bench[df_bench["Regiao"] == reg]
+        if sub.empty:
+            continue
         fig_bench.add_trace(go.Scatter(
-            x          = pib_mock[mask],
-            y          = leitos_mock[mask],
-            mode       = "markers",
-            name       = reg,
-            marker     = dict(
-                color   = cor_regiao_map[reg],
-                size    = 7,
-                opacity = 0.55,
-                line    = dict(width=0),
+            x=sub["PIB_per_capita"],
+            y=sub["Leitos_por_Mil_Hab"],
+            mode="markers",
+            name=reg,
+            marker=dict(
+                color=cor_regiao_map[reg],
+                size=5,
+                opacity=0.35,
+                line=dict(width=0),
             ),
-            hovertemplate = (
-                f"<b>{reg}</b><br>"
+            customdata=np.stack([sub["CITY"], sub["STATE"]], axis=-1),
+            hovertemplate=(
+                f"<b>%{{customdata[0]}} — %{{customdata[1]}}</b><br>"
+                f"{reg}<br>"
                 "PIB/Cap: R$ %{x:,.0f}<br>"
-                "Leitos/Mil: %{y:.2f}<extra></extra>"
+                "Leitos/Mil (real): %{y:.2f}<extra></extra>"
             ),
         ))
 
@@ -726,17 +749,16 @@ def calcular_predicao(n_clicks, pib, populacao, densidade, regiao):
         ),
     ))
 
-    # Limiares de Joia e Saturação (linhas horizontais de referência)
     fig_bench.add_hline(
-        y=float(np.median(leitos_mock)) + abs(limiar_joia),
+        y=leitos_sat,
         line_dash="dot", line_color=COR_SATURADO, line_width=1.2,
-        annotation_text=" Saturação",
+        annotation_text=" Limiar Saturação",
         annotation_font_color=COR_SATURADO, annotation_font_size=10,
     )
     fig_bench.add_hline(
-        y=max(0, float(np.median(leitos_mock)) + limiar_joia),
+        y=leitos_joia,
         line_dash="dot", line_color=COR_JOIA, line_width=1.2,
-        annotation_text=" Joia Oculta",
+        annotation_text=" Limiar Joia Oculta",
         annotation_font_color=COR_JOIA, annotation_font_size=10,
     )
 
@@ -760,8 +782,6 @@ def calcular_predicao(n_clicks, pib, populacao, densidade, regiao):
     #     resíduo negativo = Joia Escondida (potencial subexplorado).
     # → Se tiver MAIS leitos que o previsto:
     #     resíduo positivo = Destino Saturado (supracapacidade relativa).
-    leitos_joia = max(0.0, y_pred + limiar_joia)     # limiar de Joia (resíduo muito negativo)
-    leitos_sat  = y_pred + limiar_sat                 # limiar de Saturação (resíduo positivo)
 
     cor_alerta  = "#FFF3E0"
     cor_borda   = COR_JOIA
