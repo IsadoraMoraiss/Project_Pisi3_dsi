@@ -3,3 +3,6 @@ dash-bootstrap-components
 pandas
 numpy
 plotly
+scikit-learn==1.6.1
+joblib
+shap
